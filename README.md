@@ -4,6 +4,34 @@ A C++ library and CLI to control the Sanbot Elf S1-B2 humanoid robot over USB, b
 
 ## Quick start
 
+### Command Tester
+
+With the CLI built, run `python3 core/scripts/command_tester.py` from the
+repository root. Python 3.8+ with curses is required. Add `--no-usb` to preview
+USB claim checks as well. Use `--smb PATH` for an alternate CLI binary and
+`--db PATH` for another catalogue.
+
+- Arrows select, Enter opens details, and `j` jumps to a numbered command.
+  Recording a result resumes the sequence from the following item. Jump back
+  and record again to redo a result.
+- `s`, `f`, and `k` record success, failure, and skip. Uppercase opens a
+  comment first. `n` edits a comment, Ctrl-U clears it, and `?` opens help.
+  Press Ctrl-V then `?` to type a literal question mark.
+- `p` previews the selected command. `:` opens the custom `:3` prompt for
+  a catalogue name and `key=value` arguments. Packet previews send no USB
+  commands. Record success only after a separately supervised observation.
+- `u` prompts before running a USB re-grab check. A busy device may be reset
+  or have its kernel driver detached. Success means at least one endpoint was
+  claimed. The claim is released when the CLI exits.
+
+Progress saves automatically to `core/.command-tester-progress.json`.
+Use `--progress PATH` for a separate report when switching database revisions.
+Catalogue response fields
+describe what a decoder can read. Whether a response arrives and what changes
+on the robot still need observation.
+
+### CLI
+
 First, install the CLI. Then, you can list, describe, and test.
 
 ```sh
