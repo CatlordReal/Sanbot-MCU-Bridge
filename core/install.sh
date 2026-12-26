@@ -2,7 +2,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CXX="${CXX:-g++}"
 AUTO_INSTALL=1
 
 for arg in "$@"; do
@@ -55,6 +54,7 @@ configure_brew_paths() {
 missing_dependencies() {
   local missing=()
 
+  have_command cmake || missing+=("cmake")
   have_command pkg-config || missing+=("pkg-config")
   have_pkg_config_module sqlite3 || missing+=("sqlite3")
   have_pkg_config_module libusb-1.0 || missing+=("libusb-1.0")
@@ -67,29 +67,29 @@ install_with_package_manager() {
   fi
 
   if have_command brew; then
-    brew install pkg-config sqlite libusb
+    brew install cmake pkg-config sqlite libusb
     configure_brew_paths
     return 0
   fi
 
   if have_command apt-get; then
     sudo apt-get update
-    sudo apt-get install -y build-essential pkg-config libsqlite3-dev libusb-1.0-0-dev
+    sudo apt-get install -y build-essential cmake pkg-config libsqlite3-dev libusb-1.0-0-dev
     return 0
   fi
 
   if have_command dnf; then
-    sudo dnf install -y gcc-c++ pkgconf-pkg-config sqlite-devel libusb1-devel
+    sudo dnf install -y gcc-c++ cmake pkgconf-pkg-config sqlite-devel libusb1-devel
     return 0
   fi
 
   if have_command pacman; then
-    sudo pacman -S --needed --noconfirm base-devel pkgconf sqlite libusb
+    sudo pacman -S --needed --noconfirm base-devel cmake pkgconf sqlite libusb
     return 0
   fi
 
   if have_command zypper; then
-    sudo zypper install -y gcc-c++ pkg-config sqlite3-devel libusb-1_0-devel
+    sudo zypper install -y gcc-c++ cmake pkg-config sqlite3-devel libusb-1_0-devel
     return 0
   fi
 
@@ -109,9 +109,9 @@ ensure_dependencies() {
   if ! install_with_package_manager; then
     cat >&2 <<'EOF'
 Could not automatically install the missing libraries.
-Install pkg-config, SQLite3 development headers, and libusb-1.0 development headers.
+Install CMake, pkg-config, SQLite3 development headers, and libusb-1.0 development headers.
 On macOS with Homebrew:
-  brew install pkg-config sqlite libusb
+  brew install cmake pkg-config sqlite libusb
 EOF
     exit 1
   fi
@@ -126,17 +126,12 @@ EOF
 build() {
   cd "$ROOT_DIR"
 
-  "$CXX" -std=c++20 \
-    src/main.cpp src/control-catalogue.cpp src/command-database.cpp src/packet-assembler.cpp src/usb-send.cpp \
-    -o smb \
-    $(pkg-config --cflags --libs sqlite3 libusb-1.0)
+  cmake -S . -B build-cli -DSANBOT_BUILD_USB=ON -DSANBOT_BUILD_CLI=ON \
+    -DSANBOT_BUILD_COMMAND_DB_SMOKE=ON -DCMAKE_BUILD_TYPE=Release
+  cmake --build build-cli
+  ln -sf build-cli/smb smb
   ln -sf smb sanbot-mcu-bridge
-
-  "$CXX" -std=c++20 \
-    src/command-database-smoke.cpp src/control-catalogue.cpp src/command-database.cpp src/packet-assembler.cpp \
-    -o sanbot-command-db-smoke \
-    $(pkg-config --cflags --libs sqlite3)
-
+  ln -sf build-cli/sanbot-command-db-smoke sanbot-command-db-smoke
 }
 
 ensure_dependencies

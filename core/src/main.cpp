@@ -6,13 +6,16 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
 #include <thread>
+#include <string_view>
 #include <vector>
+#include <unistd.h>
 using namespace std;
 
 static volatile sig_atomic_t stopRequested = 0;
@@ -444,6 +447,27 @@ static void printExamples(const char *argv0) {
 static string defaultDatabasePath(const char *argv0) {
   namespace fs = std::filesystem;
   fs::path exe = fs::absolute(argv0);
+#ifdef SANBOT_DB_FROM_BIN
+  if (const char *env = std::getenv("SANBOT_MCU_COMMAND_DB"); env && *env)
+    return env;
+  if (!fs::path(argv0).has_parent_path()) {
+    if (const char *path = std::getenv("PATH")) {
+      string_view remaining(path);
+      for (;;) {
+        auto end = remaining.find(':');
+        auto candidate = fs::path(remaining.substr(0, end)) / argv0;
+        if (fs::is_regular_file(candidate) && access(candidate.c_str(), X_OK) == 0) {
+          exe = fs::absolute(candidate);
+          break;
+        }
+        if (end == string_view::npos) break;
+        remaining.remove_prefix(end + 1);
+      }
+    }
+  }
+  if (fs::is_regular_file(exe.parent_path() / SANBOT_DB_FROM_BIN))
+    return (exe.parent_path() / SANBOT_DB_FROM_BIN).string();
+#endif
   return sanbot::CommandDatabase::findDefaultDatabasePath(
       exe.has_parent_path() ? exe.parent_path().string() : string{});
 }
@@ -542,7 +566,7 @@ static void printCommandDescription(const sanbot::CommandInfo &command) {
   }
 }
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv) try {
   if (argc < 2) {
     printUsage(argv[0]);
     return 1;
@@ -638,24 +662,12 @@ int main(int argc, char **argv) {
   auto send_built_command = [&](const sanbot::BuiltCommand &built) -> bool {
     vector<unsigned char> buf(built.bytes.begin(), built.bytes.end());
     if (!test) {
-      SanbotUsbManager *usb = ensure_manager();
-      if (built.hasRouteTag()) {
-        usb->sendToPoint(buf);
-      } else if (directTarget == "head") {
-        usb->sendToHead(buf);
-      } else if (directTarget == "bottom") {
-        usb->sendToBottom(buf);
-      } else if (directTarget == "both") {
-        usb->sendToHead(buf);
-        usb->sendToBottom(buf);
-      } else {
-        fprintf(stderr,
-                "%s has no database route tag. Pass --target head, bottom, "
-                "or both.\n",
-                built.canonicalName.c_str());
-        return false;
-      }
-      usb->waitForPendingSends();
+      using Target = SanbotUsbManager::Target;
+      auto target = Target::DatabaseRoute;
+      if (directTarget == "head") target = Target::Head;
+      if (directTarget == "bottom") target = Target::Bottom;
+      if (directTarget == "both") target = Target::Both;
+      ensure_manager()->send(built, target);
     }
     if (debug) log_packet(buf);
     if (test) {
@@ -1163,5 +1175,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "smb: %s\n", ex.what());
   }
 
+  return 1;
+} catch (const exception &ex) {
+  fprintf(stderr, "smb: %s\n", ex.what());
   return 1;
 }

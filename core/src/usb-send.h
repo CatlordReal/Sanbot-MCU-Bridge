@@ -4,12 +4,15 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <queue>
+#include <exception>
 #include <thread>
 #include <vector>
 
-using namespace std;
+namespace sanbot { struct BuiltCommand; }
 
 struct libusb_device_handle;
 struct libusb_context;
@@ -21,7 +24,8 @@ struct libusb_endpoint_descriptor;
 
 class SanbotUsbManager {
 public:
-    using UsbListener = function<void(uint16_t pid, const vector<unsigned char>& data)>;
+    using UsbListener = std::function<void(uint16_t pid, const std::vector<unsigned char>& data)>;
+    enum class Target { DatabaseRoute, Head, Bottom, Both };
 
     static constexpr uint16_t VID = 0x0483;
     static constexpr uint16_t PID_BOTTOM = 0x5740;
@@ -34,13 +38,16 @@ public:
     SanbotUsbManager();
     ~SanbotUsbManager();
 
-    void sendToHead(const vector<unsigned char>& frame);
-    void sendToBottom(const vector<unsigned char>& frame);
-    void sendToPoint(const vector<unsigned char>& routedFrameWithTag);
+    void send(const sanbot::BuiltCommand& command, Target target = Target::DatabaseRoute);
+    // Raw sends queue frames. Drain to receive the first queued transfer error.
+    void sendToHead(const std::vector<unsigned char>& frame);
+    void sendToBottom(const std::vector<unsigned char>& frame);
+    void sendToPoint(const std::vector<unsigned char>& routedFrameWithTag);
     void waitForPendingSends();
     bool takeControl();
     void setListener(UsbListener callback);
     void startListener();
+    // Join from the owner thread. Rethrows any exception from the listener.
     void stopListener();
 
 private:
@@ -49,39 +56,46 @@ private:
         uint8_t outEp = 0;
         uint8_t inEp  = 0;
         int iface = -1;
+        bool detachedDriver = false;
         int failCount = 0;
     };
 
     struct Message {
         int what;
-        vector<unsigned char> data;
+        std::vector<unsigned char> data;
+        std::shared_ptr<std::promise<void>> completion;
     };
 
     libusb_context* ctx = nullptr;
     EndpointSet bottom;
     EndpointSet head;
 
-    thread worker;
-    thread listenerWorker;
-    mutex mtx;
-    mutex usbMtx;
-    mutex listenerMtx;
-    condition_variable cv;
-    condition_variable queueEmptyCv;
-    queue<Message> msgQueue;
+    std::thread worker;
+    std::thread listenerWorker;
+    std::mutex mtx;
+    std::mutex usbMtx;
+    std::mutex listenerMtx;
+    std::condition_variable cv;
+    std::condition_variable queueEmptyCv;
+    std::queue<Message> msgQueue;
+    std::exception_ptr sendError;
+    std::exception_ptr listenerError;
     size_t activeMessages = 0;
-    atomic<bool> running{false};
-    atomic<bool> listening{false};
+    bool running = false;
+    std::atomic<bool> listening{false};
     UsbListener listener;
 
-    void enqueueMessage(int what, const vector<unsigned char>& data);
+    void enqueueMessage(int what, const std::vector<unsigned char>& data,
+                        std::shared_ptr<std::promise<void>> completion = {});
     void sendLoop();
     void listenLoop();
-    void handlePointMessage(const vector<unsigned char>& buffers);
-    void sendBufferTo(EndpointSet& dev, uint16_t pid, const vector<unsigned char>& buf);
-    bool pollEndpoint(EndpointSet& dev, uint16_t pid);
+    void handlePointMessage(const std::vector<unsigned char>& buffers);
+    void sendToBothEndpoints(const std::vector<unsigned char>& frame);
+    void sendBufferTo(EndpointSet& dev, uint16_t pid, const std::vector<unsigned char>& buf);
+    std::vector<unsigned char> pollEndpoint(EndpointSet& dev, uint16_t pid);
     void openDevice(EndpointSet& dev, uint16_t pid);
     void closeDevice(EndpointSet& dev);
-    bool claimInterface(libusb_device_handle* handle, int iface);
+    bool claimInterface(libusb_device_handle* handle, int iface, bool autoDetach,
+                        bool& detachedDriver);
     void notifyIdle();
 };
